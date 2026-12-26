@@ -66,7 +66,7 @@ void main(){
   vec2 q=uv;float d=dc;
   for(int i=0;i<4;i++){d=dep(fold(q));q=uv-uPar*(d-.5);}
   vec2 out2=max(max(-q,q-1.),0.);
-  float edge=smoothstep(.16,.0,out2.x)*smoothstep(.20,.0,max(q.y-1.,0.))*smoothstep(.55,.0,max(-q.y,0.));
+  float edge=smoothstep(-.004,.085,min(q.x,1.-q.x))*smoothstep(.20,.0,max(q.y-1.,0.))*smoothstep(.55,.0,max(-q.y,0.));
   vec2 f=fold(q);vec2 tx=vec2(f.x,1.-f.y);
   vec3 ph=lin(texture2D(tPhoto,tx).rgb),pr=lin(texture2D(tPrint,tx).rgb);
   vec2 qp=q*SZ;
@@ -117,7 +117,9 @@ vec3 candle(vec3 P,vec3 N,vec3 V,vec3 alb,float wrap,float spec,float gloss){
     vec3 L=uL[i].xyz-P;float r2=dot(L,L);L*=inversesqrt(r2);
     float a=I/(.30+r2);
     D+=a*max((dot(N,L)+wrap)/(1.+wrap),0.);
+    #ifndef MATTE
     S+=a*pow(max(dot(N,normalize(L+V)),0.),gloss);
+    #endif
   }
   vec3 warm=vec3(1.,.50,.17);
   vec3 c=alb*D*warm+S*spec*vec3(1.,.72,.42);
@@ -208,11 +210,14 @@ void main(){
   float hz=texture2D(tFrost,uv+vec2(0,e)).r-texture2D(tFrost,uv-vec2(0,e)).r;
   float g=1./(2.*e*uHalf*2.);
   vec3 Nt=normalize(vec3(-hx*g,1.,-hz*g));
+  float b0=.5;
+  if(top<.98){
   float a=atan(vO.z,vO.x);
   vec3 sp=vec3(cos(a)*3.2,vP.y*5.2+vn(vec2(a*2.,2.))*1.2,sin(a)*3.2);
-  float b0=vn3(sp),b1=vn3(sp+vec3(0.,.16,0.)),b2=vn3(sp+vec3(-sin(a),0.,cos(a))*.16);
+  b0=vn3(sp);float b1=vn3(sp+vec3(0.,.16,0.)),b2=vn3(sp+vec3(-sin(a),0.,cos(a))*.16);
   vec3 Ns=normalize(N+vec3(0.,1.,0.)*(b0-b1)*1.5+vec3(-sin(a),0.,cos(a))*(b0-b2)*.9);
   N=normalize(mix(Ns,Nt,top));
+  }else N=Nt;
   shade*=1.-.78*mix(f.g,f.b,uMode)*top;
   shade*=mix(.82+.36*b0,.42+1.9*f.r,top);
   vec3 c=candle(vP,N,V,alb*shade,.12,.05,16.);

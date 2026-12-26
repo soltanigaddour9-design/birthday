@@ -54,13 +54,14 @@ function plain() {
   const f = () => { BD = birthday(); const l = left(); $('pa').textContent = BD.age; $('pt').textContent = BD.today ? '30 12' : `${l.d} ${two(l.h)}:${two(l.m)}:${two(l.c)}`; }; f(); setInterval(f, 500);
 }
 
-let W = 1, H = 1, aspect = 1, quality = 1;
+let W = 1, H = 1, aspect = 1, act = 'photo';
+const sharp = { photo: 1, y: 1, c: .85 };              // drawing size for each scene, tuned while it runs
 const target = (w, h, o = {}) => new T.WebGLRenderTarget(w, h, { type: FLOAT, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, ...o });
 const main = target(4, 4, { depthBuffer: true, samples: 4 });
 const LV = 6, dn = Array.from({ length: LV }, () => target(4, 4)), upT = Array.from({ length: LV - 1 }, () => target(4, 4)), stA = target(4, 4), stB = target(4, 4);
 function size() {
   const w = innerWidth, h = innerHeight; aspect = w / h;
-  const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(2.1e6 / (w * h))) * quality;
+  const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1.9e6 / (w * h))) * sharp[act];
   gl.setPixelRatio(1); W = Math.max(2, Math.round(w * r)); H = Math.max(2, Math.round(h * r));
   gl.setSize(W, H, false); main.setSize(W, H);
   let a = W, b = H; for (let i = 0; i < LV; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); dn[i].setSize(a, b); if (i < LV - 1) upT[i].setSize(a, b); if (i === 2) { stA.setSize(a, b); stB.setSize(a, b); } }
@@ -215,7 +216,7 @@ const bokeh = (() => {
 const marks = document.createElement('canvas'); marks.width = marks.height = 1536;
 const marksTx = new T.CanvasTexture(marks); marksTx.colorSpace = T.NoColorSpace; marksTx.minFilter = T.LinearFilter; marksTx.generateMipmaps = false; marksTx.flipY = false;
 const frostRT = target(1536, 1536); const pFrost = pass(G.frostBake, { tMarks: { value: marksTx }, uHalf: F(HALF) });
-const cakeMat = new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.cakeFrag, uniforms: { ...lit, tFrost: { value: frostRT.texture }, uHalf: F(HALF), uMode: F(0) } });
+const cakeMat = new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.cakeFrag, defines: { MATTE: 1 }, uniforms: { ...lit, tFrost: { value: frostRT.texture }, uHalf: F(HALF), uMode: F(0) } });
 for (const [r, y0, y1, z] of [[R, TABLE, 0, 0], [R2, 0, UP, Z2]]) {
   const hgt = y1 - y0, pr = [[0, 0]]; for (let i = 1; i <= 12; i++) pr.push([r * .92 * i / 12, 0]);
   for (let a = 0; a <= 8; a++) { const k = a / 8 * Math.PI / 2; pr.push([r - .30 + Math.sin(k) * .30, -.30 + Math.cos(k) * .30]); }
@@ -245,7 +246,7 @@ const at = (x, y, z, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => new T.
 
 // piped swirls round the edge, and sprinkles
 {
-  const U = 90, V = 26, P = [], I = [];
+  const U = 54, V = 13, P = [], I = [];
   for (let j = 0; j <= V; j++) for (let i = 0; i <= U; i++) {
     const v = j / V, u = i / U * Math.PI * 2, r = .60 * Math.pow(1 - v, .72) * (1 + .22 * Math.cos(9 * u + 6.5 * v) * (1 - v * .5)) * (1 + .10 * Math.sin(v * 15)) + .004;
     P.push(Math.cos(u) * r, v * .70 + .05 * Math.sin(v * 15) * (1 - v), Math.sin(u) * r);
@@ -253,7 +254,7 @@ const at = (x, y, z, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => new T.
   for (let j = 0; j < V; j++) for (let i = 0; i < U; i++) { const a = j * (U + 1) + i, b = a + U + 1; I.push(a, b, a + 1, b, b + 1, a + 1); }
   const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setIndex(I); g.computeVertexNormals();
   const rings = [[22, R - .58, 0, 0, 1], [15, R2 - .46, UP, Z2, .80], [26, R2 + .16, .02, Z2, .46], [34, R + .12, TABLE + .04, 0, .62]], seat = [];
-  const n = rings.reduce((a, r) => a + r[0], 0), m = new T.InstancedMesh(g, solid({ col: lin('#f6e2c0'), spec: .05, gloss: 14, wrap: .22 }), n); let j = 0;
+  const n = rings.reduce((a, r) => a + r[0], 0), m = new T.InstancedMesh(g, solid({ col: lin('#f6e2c0'), wrap: .22 }, { MATTE: 1 }), n); let j = 0;
   for (const [c, r, y, z, s] of rings) for (let i = 0; i < c; i++) { const a = (i + .5) / c * Math.PI * 2, q = s * srnd(.95, 1.05); if (s > .7) seat.push([Math.cos(a) * r, Math.sin(a) * r + z, q, y]); m.setMatrixAt(j++, at(Math.cos(a) * r, y - .03, Math.sin(a) * r + z, q, q, q, 0, srnd(0, 6), 0)); }
   m.frustumCulled = false; cake.add(m);
   const k = 250, cap = new T.CapsuleGeometry(.024, .085, 3, 6), sm = new T.InstancedMesh(cap, solid({ spec: .3, gloss: 40, wrap: .35 }), k), pal = [HUE.toy, HUE.juice, HUE.yellow, HUE.teal, HUE.pig, HUE.green, HUE.violet, '#ffffff'];
@@ -285,7 +286,7 @@ const holder = new T.Group(); {
   const bloom = (X, Y, r, rot) => { for (const [ox, oy] of [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]]) { x.save(); x.translate(X + ox, Y + oy); x.rotate(rot); for (let i = 0; i < 5; i++) { x.rotate(Math.PI * 2 / 5); x.beginPath(); x.ellipse(0, -r * .62, r * .36, r * .55, 0, 0, 7); x.fillStyle = '#d98a9c'; x.fill(); x.strokeStyle = '#fff1e4'; x.lineWidth = r * .07; x.stroke(); } x.beginPath(); x.arc(0, 0, r * .2, 0, 7); x.fillStyle = '#fff1e4'; x.fill(); x.restore(); } };
   [[250, 260, 120, .2], [760, 180, 84, 1], [540, 610, 132, .7], [150, 780, 80, 2], [880, 800, 116, .4], [930, 480, 60, 1.4], [420, 930, 66, .1]].forEach(a => bloom(...a));
   const t = new T.CanvasTexture(c); t.colorSpace = T.NoColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 4;
-  const m = new T.Mesh(new T.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.tableFrag, uniforms: { ...lit, tLace: { value: t }, uCakeR: F(R) }, transparent: true, depthWrite: false }));
+  const m = new T.Mesh(new T.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.tableFrag, defines: { MATTE: 1 }, uniforms: { ...lit, tLace: { value: t }, uCakeR: F(R) }, transparent: true, depthWrite: false }));
   m.position.y = TABLE; m.renderOrder = -2; cake.add(m);
 }
 
@@ -489,9 +490,9 @@ function stamp(y) { const s = $('stamp'); if (y === null) { s.classList.remove('
 const bars = on => document.documentElement.style.setProperty('--bar', on ? 'var(--barh)' : '0px');
 
 function photoFrame(t, dt) {
-  const wait = mode === 'wait' || strikeT >= 0, A = clamp((aspect - .5) / 1.2), w = (p, l) => mix(p, l, A);
+  const wait = mode === 'wait' || strikeT >= 0, A = clamp((aspect - .5) / 1.2), w = (p, l) => mix(p, l, A), near = Math.max(900, 625 * aspect), wide = Math.max(1530, 1160 * aspect);
   // framing: close on the candle, up to the baby, back to all three
-  const [cx, cy, cw] = wait ? [mix(905, 912, A), w(742, 742), w(330, 1010)] : track(t, [[0, w(905, 912), 742, w(330, 1010)], [3.3, w(900, 906), 700, w(350, 960)], [6.0, w(826, 840), w(330, 372), w(470, 900)], [7.2, w(826, 838), w(340, 380), w(490, 930)], [10.4, w(842, 790), w(500, 520), w(1290, 1530)], [TM.puff + 1.5, w(842, 790), w(512, 524), w(1230, 1470)]]);
+  const [cx, cy, cw] = wait ? [mix(905, 912, A), w(742, 742), w(330, 1010)] : track(t, [[0, w(905, 912), 742, w(330, 1010)], [3.3, w(900, 906), 700, w(350, 960)], [6.0, w(826, 822), w(330, 256), w(470, near)], [7.2, w(826, 822), w(340, 262), w(490, near * 1.03)], [10.4, w(842, 768), w(500, 500), w(1290, wide)], [TM.puff + 1.5, w(842, 768), w(512, 504), w(1230, wide * .96)]]);
   pu.uCam.value.set(cx, cy, cw); pu.uAspect.value = aspect; pu.uT.value = abs;
   const k = wait ? 0 : t, out = TM.puff, alive = clamp(k * 3) * (k < out ? 1 : Math.max(0, 1 - (k - out) * 9));
   const gust = Math.exp(-(((k - out + .05) / .26) ** 2)) + .28 * Math.exp(-(((k - 10.9) / .3) ** 2));
@@ -585,11 +586,14 @@ function writeName(q, dt) {
 }
 
 let scene = null;
+const enter = a => { if (act !== a) { act = a; size(); tune.reset(); } };
 function frame(dt) {
   abs += dt; look.yaw += (look.ty - look.yaw) * (1 - Math.exp(-dt * 5)); look.pit += (look.tp - look.pit) * (1 - Math.exp(-dt * 5)); if (!drag) { const r = Math.exp(-dt * .9); look.spin *= r; look.ty = look.hx * .10 + look.spin; }
-  let fade = 1, white = 0, grain = .05, cakeOn = false; cam.aspect = aspect; cam.updateProjectionMatrix(); spM.uniforms.uScale.value = H / (2 * .2867);
-  gl.setRenderTarget(main);
+  let fade = 1, white = 0, grain = .05, cakeOn = false;
   if (mode === 'film') t += dt;
+  enter(mode === 'wait' || t < TM.dark && mode === 'film' ? 'photo' : mode === 'film' && t < TM.name - .35 ? 'y' : 'c');
+  cam.aspect = aspect; cam.updateProjectionMatrix(); spM.uniforms.uScale.value = H / (2 * .2867);
+  gl.setRenderTarget(main);
   if (mode === 'wait' || t < TM.dark && mode === 'film') {
     photoFrame(t, dt); grain = .075; fade = mode === 'wait' ? clamp(abs / 1.6) : 1 - span(t, TM.dark - .7, TM.dark); run(pPhoto, main);
     if (mode === 'film') { white = .55 * Math.exp(-t * 7); }
@@ -642,21 +646,34 @@ addEventListener('resize', size);
 document.addEventListener('visibilitychange', () => snd.pause(document.hidden));
 
 /* ------------------------------------------------------------------ roll */
-let ready = false, auto, last = 0, slow = 0, frames = 0;
+let ready = false, auto, last = 0;
+// Keeps the film smooth: fewer pixels when a device struggles, more when it has room to spare.
+const tune = {
+  a: [], tops: 0,
+  reset() { this.a.length = 0; this.skip = 12; },
+  add(ms) {
+    if (this.skip-- > 0 || ms > 120) return; this.a.push(ms); if (this.a.length < 36) return;
+    const m = this.a.sort((x, y) => x - y)[22], q = sharp[act]; this.a.length = 0;
+    if (m > 27 && q > .42) { sharp[act] = Math.max(.42, q * (m > 45 ? .72 : .86)); if (this.up === act) this.tops++; this.up = null; }
+    else if (m < 18.5 && q < 1 && this.tops < 2) { sharp[act] = Math.min(1, q * 1.12); this.up = act; }
+    else return; size(); this.reset();
+  },
+};
 function loop(n) {
-  requestAnimationFrame(loop); const dt = Math.min(.25, (n - last) / 1000 || .016); last = n; if (document.hidden) return;
-  frame(dt);
-  // if the phone struggles, draw fewer pixels
-  if (++frames > 20) { slow = slow * .95 + dt * .05; if (slow > .030 && quality > .5 && frames > 70) { quality *= .85; frames = 20; slow = .016; size(); } }
+  requestAnimationFrame(loop); const ms = n - last, dt = Math.min(.25, ms / 1000 || .016); last = n; if (document.hidden) return;
+  frame(dt); tune.add(ms);
+}
+async function warm() {                       // prepare the later scenes while the match is still burning
+  try { await gl.compileAsync(years.s, cam); await gl.compileAsync(cake, cam); if (mode !== 'wait' || strikeT >= 0) return; gl.setRenderTarget(main); gl.render(years.s, cam); gl.render(cake, cam); gl.setRenderTarget(null); } catch (e) { /* they will be prepared when they appear */ }
 }
 async function boot() {
   try { [pu.tPhoto.value, pu.tPrint.value, pu.tDepth.value] = await Promise.all(['img/photo.webp', 'img/print.webp', 'img/depth.webp'].map(load)); } catch (e) { plain(); return; }
   await Promise.all(['50px Icing', '20px Stamp', '600 20px Sofia'].map(f => document.fonts.load(f, 'days 30'))).catch(() => { });
   size(); layout(); setRows(); ready = true; $('go').disabled = false;
-  if (query.has('step')) { window.film = { gl, frame, begin, goHome, blow, set: x => { t = x; }, get t() { return t; }, TM, get mode() { return mode; }, get party() { return party; } }; frame(.02); document.title = 'ready'; return; }
+  if (query.has('step')) { window.film = { sharp, gl, frame, begin, goHome, blow, set: x => { t = x; }, get t() { return t; }, TM, get mode() { return mode; }, get party() { return party; } }; frame(.02); document.title = 'ready'; return; }
   if (calm) { goHome(true); }
   else auto = setTimeout(() => strike(), 11000);        // starts by itself if nobody touches it
-  requestAnimationFrame(n => { last = n; loop(n); });
+  tune.reset(); requestAnimationFrame(n => { last = n; loop(n); warm(); });
 }
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); plain(); });
 boot();
