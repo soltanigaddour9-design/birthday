@@ -1,5 +1,5 @@
-// All sound is made live in the browser. The tune is "Good Morning to All" (1893), the melody of Happy Birthday.
-const A = { ctx: null, out: null, film: null, on: true };
+// The music under the film. The quiet notes at the start are made live in the browser; then his song plays (song.mp3).
+const A = { ctx: null, out: null, film: null, on: true, song: null, raw: null };
 const now = () => A.ctx.currentTime;
 const hz = m => 440 * 2 ** ((m - 69) / 12);
 let noiseBuf;
@@ -22,8 +22,16 @@ export function start() {
   const wet = c.createGain(); wet.gain.value = .55; A.hall.connect(wet).connect(comp);
   noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
   const n = noiseBuf.getChannelData(0); for (let i = 0; i < n.length; i++) n[i] = Math.random() * 2 - 1;
-  newReel();
+  newReel(); decode();
   return true;
+}
+// his song
+export function fetchSong(url) { A.raw = fetch(url).then(r => r.arrayBuffer()).catch(() => null); }
+function decode() { A.ready = A.raw && A.raw.then(b => b && A.ctx.decodeAudioData(b.slice(0))).then(b => (A.song = b)).catch(() => null); }
+export function song(d, from = 0, vol = 1) {
+  if (!A.ctx) return; const t0 = now() + d, reel = A.film;
+  const go = b => { if (!b || reel !== A.film) return; const s = A.ctx.createBufferSource(), g = A.ctx.createGain(), late = Math.max(0, now() - t0), at = Math.max(t0, now()); s.buffer = b; g.gain.setValueAtTime(from > 0 ? 0 : vol, at); if (from > 0) g.gain.linearRampToValueAtTime(vol, at + .8); s.connect(g).connect(reel.dryOnly); s.start(at, from + late); };
+  A.song ? go(A.song) : A.ready && A.ready.then(go);
 }
 export const ready = () => !!A.ctx;
 export function setOn(v) { A.on = v; if (A.out) A.out.gain.linearRampToValueAtTime(v ? .9 : 0, now() + .15); }
@@ -33,8 +41,8 @@ export function pause(p) { if (A.ctx) p ? A.ctx.suspend() : A.ctx.resume(); }
 // everything scheduled for the film goes through one reel, so it can be cut when someone skips
 export function newReel() {
   if (!A.ctx) return;
-  if (A.film) { const g = A.film; g.gain.cancelScheduledValues(now()); g.gain.setTargetAtTime(0, now(), .12); setTimeout(() => g.disconnect(), 900); }
-  A.film = A.ctx.createGain(); A.film.connect(A.dry);
+  if (A.film) for (const g of [A.film, A.film.dryOnly]) { g.gain.cancelScheduledValues(now()); g.gain.setTargetAtTime(0, now(), .12); setTimeout(() => g.disconnect(), 900); }
+  A.film = A.ctx.createGain(); A.film.connect(A.dry); A.film.dryOnly = A.ctx.createGain(); A.film.dryOnly.connect(A.out);
   A.send = A.ctx.createGain(); A.film.connect(A.send).connect(A.hall);
 }
 function voice(type, f, t, dur, vol, atk = .004, dest) {
@@ -69,28 +77,15 @@ export const fx = {
   boom(d = 0, v) { if (A.ctx) boom(now() + d, v); },
 };
 
-const TUNE = [[67, .75], [67, .25], [69, 1], [67, 1], [72, 1], [71, 2], [67, .75], [67, .25], [69, 1], [67, 1], [74, 1], [72, 2], [67, .75], [67, .25], [79, 1], [76, 1], [72, 1], [71, 1], [69, 1.6], [77, .75], [77, .25], [76, 1], [72, 1], [74, 1], [72, 3]];
-const CHORDS = [[1, [48, 55, 64]], [4, [43, 59, 65]], [7, [43, 59, 65]], [10, [48, 55, 64]], [13, [48, 60, 64]], [16, [41, 57, 60]], [19.6, [48, 55, 64]], [21.6, [43, 53, 59]], [22.6, [48, 55, 64]]];
-export function tune(d, beat = .58, full = false) {
-  if (!A.ctx) return; let t = now() + d; const t0 = t;
-  for (const [m, b] of TUNE) { bell(m + 5, t, full ? .17 : .13, 2.4); if (full) bell(m + 17, t, .04, 1.2); t += b * beat; }
-  for (const [b, c] of CHORDS) { const at = t0 + b * beat; c.forEach((m, i) => voice('triangle', hz(m + 5), at + i * .02, 2.2, full ? .06 : .035, .03)); if (full) { voice('sine', hz(c[0] - 7), at, 1.6, .16, .02); } }
-}
-
 // the score of the film, times in seconds after the match is struck
 export function score(T) {
   if (!A.ctx) return; const t = now();
   fx.strike(.05);
-  pad([41, 48, 53], t + .8, 7, .035); pad([38, 45, 53, 57], t + 6.2, 6.2, .040);
-  [[1.6, 72], [2.4, 77], [4.4, 74], [5.4, 81], [7.8, 77], [8.8, 76], [9.8, 72]].forEach(([d, m]) => bell(m, t + d, .055, 3));
-  fx.puff(T.puff - .25, .55);
-  boom(t + T.years - .9, .75);
-  const scale = [0, 2, 4, 7, 9];
-  T.lights.forEach((d, i) => bell(53 + 12 * Math.floor(i / 5 % 4) + scale[i % 5] + (i > 19 ? 12 : 0), t + d, .06 + .002 * i, 1.8));
-  pad([29, 41, 48], t + T.years, 5, .05); pad([34, 46, 53, 58], t + T.years + 4.2, 4.4, .05); pad([36, 48, 55, 60, 64], t + T.years + 7.4, 3.4, .06);
-  hiss(t + T.name - 2.6, 2.6, .12, 'bandpass', 300, 5200, .8, 2.3);
-  boom(t + T.name, .9);
-  hiss(t + T.name, 4, .035, 'highpass', 5000, 7000, .5, .2);
-  tune(T.name + .5, .56);
-  boom(t + T.cake + .6, .5);
+  pad([38, 45, 50], t + .8, 7, .032); pad([34, 41, 50, 53], t + 6.2, 6.2, .036);
+  [[1.6, 69], [2.6, 74], [4.4, 72], [5.6, 77], [7.8, 76], [9.0, 74], [10.2, 69]].forEach(([d, m]) => bell(m, t + d, .045, 3.2));
+  fx.puff(T.puff - .25, .5);
+  pad([26, 38, 45], t + T.dark + .1, T.song - T.dark + .5, .05); bell(62, t + T.dark + 1.3, .03, 3.5);
+  hiss(t + T.song - 1.5, 1.6, .10, 'bandpass', 200, 2600, .8, 1.35);
+  boom(t + T.song - .02, .55);
+  song(T.song);
 }

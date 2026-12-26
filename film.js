@@ -1,6 +1,7 @@
 import * as T from './vendor/three.min.js';
-import { WAX, NAME } from './shapes.js';
+import { WAX } from './shapes.js';
 import * as G from './shaders.js';
+import * as N from './time.js';
 import * as snd from './sound.js';
 
 /* ------------------------------------------------------------------ dates */
@@ -55,15 +56,15 @@ function plain() {
 }
 
 let W = 1, H = 1, aspect = 1, act = 'photo';
-const sharp = { photo: 1, y: 1, c: .85 };              // drawing size for each scene, tuned while it runs
+const sharp = { photo: 1, y: .9, c: .85 };              // drawing size for each scene, tuned while it runs
 const target = (w, h, o = {}) => new T.WebGLRenderTarget(w, h, { type: FLOAT, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, ...o });
-const solidT = target(4, 4, { depthBuffer: true, samples: 2 }), flatT = target(4, 4); let main = flatT;   // the photo is flat and needs no edge smoothing
+const solidT = target(4, 4, { depthBuffer: true, samples: 2 }), flatT = target(4, 4), sideT = target(4, 4); let main = flatT;   // the photo is flat and needs no edge smoothing
 const LV = 6, dn = Array.from({ length: LV }, () => target(4, 4)), upT = Array.from({ length: LV - 1 }, () => target(4, 4)), stA = target(4, 4), stB = target(4, 4);
 function size() {
   const w = innerWidth, h = innerHeight; aspect = w / h;
   const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1.9e6 / (w * h))) * sharp[act];
   gl.setPixelRatio(1); W = Math.max(2, Math.round(w * r)); H = Math.max(2, Math.round(h * r));
-  gl.setSize(W, H, false); main = act === 'photo' ? flatT : solidT; main.setSize(W, H);
+  gl.setSize(W, H, false); main = act === 'c' ? solidT : flatT; main.setSize(W, H);
   let a = W, b = H; for (let i = 0; i < LV; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); dn[i].setSize(a, b); if (i < LV - 1) upT[i].setSize(a, b); if (i === 2) { stA.setSize(a, b); stB.setSize(a, b); } }
   document.documentElement.style.setProperty('--barh', aspect > 1 ? '10vh' : '8vh');
   if (homeView) layout();
@@ -76,14 +77,14 @@ const run = (p, to) => { gl.setRenderTarget(to); gl.render(p.s, flat); };
 const V2 = () => ({ value: new T.Vector2() }), TX = () => ({ value: null }), F = v => ({ value: v });
 const pBright = pass(G.bright, { t: TX(), px: V2() }), pDown = pass(G.down, { t: TX(), px: V2() }), pUp = pass(G.up, { t: TX(), b: TX(), px: V2(), k: F(.9) }), pStreak = pass(G.streak, { t: TX(), px: F(0) });
 const pFinal = pass(G.final, { t: TX(), b: TX(), s: TX(), uT: F(0), uFade: F(1), uFlashW: F(0), uAspect: F(1), uGrain: F(.075) });
-function lens(t) {
-  pBright.u.t.value = main.texture; pBright.u.px.value.set(1 / W, 1 / H); run(pBright, dn[0]);
+function lens(t, from) {
+  pBright.u.t.value = from.texture; pBright.u.px.value.set(1 / W, 1 / H); run(pBright, dn[0]);
   for (let i = 1; i < LV; i++) { pDown.u.t.value = dn[i - 1].texture; pDown.u.px.value.set(1 / dn[i - 1].width, 1 / dn[i - 1].height); run(pDown, dn[i]); }
   let src = dn[LV - 1];
   for (let i = LV - 2; i >= 0; i--) { pUp.u.t.value = src.texture; pUp.u.b.value = dn[i].texture; pUp.u.px.value.set(.5 / dn[i + 1].width, .5 / dn[i + 1].height); run(pUp, upT[i]); src = upT[i]; }
   pStreak.u.t.value = dn[2].texture; pStreak.u.px.value = 2.2 / dn[2].width; run(pStreak, stA);
   pStreak.u.t.value = stA.texture; pStreak.u.px.value = 9 / dn[2].width; run(pStreak, stB);
-  Object.assign(pFinal.u.t, { value: main.texture }); pFinal.u.b.value = upT[0].texture; pFinal.u.s.value = stB.texture;
+  pFinal.u.t.value = from.texture; pFinal.u.b.value = upT[0].texture; pFinal.u.s.value = stB.texture;
   pFinal.u.uT.value = t; pFinal.u.uAspect.value = aspect; run(pFinal, null);
 }
 
@@ -91,6 +92,15 @@ function lens(t) {
 const load = u => new Promise((ok, no) => new T.TextureLoader().load(u, x => { x.colorSpace = T.NoColorSpace; x.minFilter = T.LinearFilter; x.generateMipmaps = false; ok(x); }, undefined, no));
 const pu = { tPhoto: TX(), tPrint: TX(), tDepth: TX(), uCam: { value: new T.Vector3(900, 640, 400) }, uAspect: F(1), uT: F(0), uPower: F(0), uGlow: F(0), uWind: F(0), uReach: F(200), uRing: F(-200), uRingOn: F(0), uSmoke: F(0), uExpo: F(1), uPar: V2(), uMatch: { value: new T.Vector4(1040, 760, 0, 0) } };
 const pPhoto = pass(G.photo, pu);
+
+/* ------------------------------------------------------------------ him, the black hole and the corridor */
+const bendT = target(1100, 1100), pBend = pass(N.bend, {});
+const hu = { tBend: { value: bendT.texture }, uT: F(0), uAspect: F(1), uZoom: F(30), uGain: F(1), uTurn: F(0) }, pHole = pass(N.hole, hu);
+const cu = { tAtlas: TX(), tPhoto: pu.tPhoto, uT: F(0), uAspect: F(1), uZ: F(0), uEnd: F(30), uRoll: F(0), uGain: F(1), uSpeed: F(0) }, pTime = pass(N.corridor, cu);
+const gu = { uT: F(0), uAspect: F(1), uOpen: F(1), uShow: F(0) }, pGate = pass(N.gate, gu);
+Object.assign(pGate.m.material, { transparent: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor });
+const mu = { tMe: TX(), tAux: TX(), tPhoto: pu.tPhoto, tCake: TX(), uCam: { value: new T.Vector3(866, 900, 1300) }, uPar: V2(), uCakeAt: V2(), uAspect: F(1), uT: F(0), uGlow: F(1), uCold: F(1), uMirror: F(0), uLens: F(0), uCakeW: F(0), uPower: F(0), uWind: F(0), uThread: F(0) }, pMe = pass(N.me, mu);
+const xu = { a: { value: flatT.texture }, b: { value: sideT.texture }, k: F(0) }, pMelt = pass(N.melt, xu);
 
 /* ------------------------------------------------------------------ flames */
 class Flames {
@@ -139,60 +149,9 @@ const NL = 14, uL = { value: Array.from({ length: NL }, () => new T.Vector4(0, 0
 const lit = { uL, uFlash, uFill };
 const solid = (o, def = {}) => new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.solidFrag, defines: def, uniforms: { ...lit, uCol: { value: o.col || new T.Vector3(1, 1, 1) }, uSpec: F(o.spec ?? .1), uGloss: F(o.gloss ?? 24), uWrap: F(o.wrap ?? .3) } });
 
-/* ------------------------------------------------------------------ scene two: one candle for every year */
 const cam = new T.PerspectiveCamera(32, 1, .1, 120);
-const years = (() => {
-  const s = new T.Scene(), n = clamp(BD.age, 1, 60), pts = [];
-  // digits as pen paths in a 1 x 1.5 box
-  const D = { 0: [[.5, 0], [.12, .2], [0, .75], [.12, 1.3], [.5, 1.5], [.88, 1.3], [1, .75], [.88, .2], [.5, 0]], 1: [[.22, .3], [.6, 0], [.6, 1.5]], 2: [[.02, .38], [.2, .06], [.55, 0], [.92, .16], [.96, .5], [.7, .9], [0, 1.5], [1, 1.5]], 3: [[.03, .26], [.25, .03], [.6, 0], [.93, .20], [.86, .56], [.46, .73], [.90, .92], [1, 1.18], [.90, 1.42], [.55, 1.5], [.2, 1.46], [0, 1.24]], 4: [[.7, 0], [0, 1], [1, 1], [.72, .7], [.72, 1.5]], 5: [[.92, 0], [.15, 0], [.08, .66], [.5, .54], [.92, .75], [.95, 1.2], [.6, 1.5], [.2, 1.46], [0, 1.25]], 6: [[.85, .05], [.35, .3], [.05, .9], [.2, 1.4], [.6, 1.5], [.95, 1.2], [.8, .8], [.4, .72], [.1, 1]], 7: [[0, 0], [1, 0], [.35, 1.5]], 8: [[.5, .7], [.1, .4], [.5, 0], [.9, .4], [.5, .7], [0, 1.1], [.5, 1.5], [1, 1.1], [.5, .7]], 9: [[.9, .55], [.5, .8], [.05, .45], [.4, 0], [.9, .2], [.92, .8], [.6, 1.5]] };
-  const ds = String(n).split(''), smooth = p => new T.CatmullRomCurve3(p.map(([x, y]) => new T.Vector3(x, 0, y)), false, 'centripetal', .5);
-  const cs = ds.map(d => ('147'.includes(d) ? { getLength: () => D[d].slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - D[d][i][0], q[1] - D[d][i][1]), 0), getPointAt(u) { let L = this.getLength() * u; for (let i = 1; i < D[d].length; i++) { const a = D[d][i - 1], b = D[d][i], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L <= l + 1e-6 || i === D[d].length - 1) return new T.Vector3(mix(a[0], b[0], L / l), 0, mix(a[1], b[1], L / l)); L -= l; } } } : smooth(D[d])));
-  const tot = cs.reduce((a, c) => a + c.getLength(), 0); let rest = n;
-  cs.forEach((c, k) => {
-    const m = k === cs.length - 1 ? rest : Math.max(2, Math.round(n * c.getLength() / tot)); rest -= m;
-    for (let i = 0; i < m; i++) { const p = c.getPointAt(m > 1 ? i / (m - 1) : .5); pts.push([(p.x - .5 + (k - (cs.length - 1) / 2) * 1.42) * 5.0, (p.z - .75) * 5.0]); }
-  });
-  const g = new T.CylinderGeometry(.105, .105, 1, 18, 6); g.translate(0, .5, 0);
-  const mk = flip => { const m = new T.InstancedMesh(g, new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.stickFrag, uniforms: { uGain: F(flip ? .16 : 1) }, side: T.DoubleSide }), n); const M = new T.Matrix4(), q = new T.Quaternion(); m.hs = []; pts.forEach(([x, z], i) => { const h = 1.0 + .22 * Math.sin(i * 2.4) ** 2; m.hs.push(h); M.compose(new T.Vector3(x, 0, z), q, new T.Vector3(1, flip ? -h : h, 1)); m.setMatrixAt(i, M); m.setColorAt(i, new T.Color(0, 0, 0)); }); m.frustumCulled = false; m.renderOrder = flip ? 1 : 3; return m; };
-  const sticks = mk(0), mirror = mk(1); s.add(mirror, sticks);
-  const uY = { value: pts.map(([x, z]) => new T.Vector4(x, 0, z, 0)) }, uGain = F(1);
-  const floor = new T.Mesh(new T.PlaneGeometry(90, 90).rotateX(-Math.PI / 2), new T.ShaderMaterial({ vertexShader: G.solidVert, fragmentShader: G.floorFrag, defines: { YN: n }, uniforms: { uY, uGain }, transparent: true, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor, depthWrite: true }));
-  floor.renderOrder = 2; s.add(floor);
-  // the mirrored candles sit under the floor, so the floor is drawn over them with an additive blend
-  mirror.material.depthTest = false; mirror.material.depthWrite = false;
-  const fl = new Flames(n * 2); s.add(fl.group); fl.group.children.forEach(m => m.material.depthTest = true);
-  const T0 = 0, dur = 7.0, at = pts.map((_, i) => T0 + dur * (1 - (1 - i / Math.max(1, n - 1)) ** 1.55));
-  return {
-    s, n, at, dur, pts,
-    draw(t, abs) {
-      let cx = 0, cz = 0, wsum = 0;
-      const c = new T.Color();
-      pts.forEach(([x, z], i) => {
-        const k = t - at[i], out = t > dur + 1.9 ? clamp(1 - (t - dur - 1.9 - i * .012) * 3) : 1;
-        const pw = (k < 0 ? 0 : Math.min(1, k * 5) * (1 + .7 * Math.exp(-k * 6))) * out * flick(abs, i);
-        const h = sticks.hs[i];
-        fl.set(i, x, h + .02, z, .62, pw); fl.set(i + n, x, -h - .02, z, -.62, pw);
-        uY.value[i].w = pw; let near = 0; for (const j of [i - 1, i + 1]) if (pts[j]) near += clamp((t - at[j]) * 5) * out;
-        c.setRGB(pw, near * .5, 0); sticks.setColorAt(i, c); mirror.setColorAt(i, c);
-        const w = Math.exp(-(((t + .25) - at[i]) ** 2) / .5); cx += x * w; cz += z * w; wsum += w;
-        if (t > dur + 1.9 + i * .012 && !this['f' + i]) { this['f' + i] = 1; for (let q = 0; q < 16; q++) spark(x + rnd(-.1, .1), h + .3, z, rnd(-1.2, 1.2), rnd(4, 13), rnd(-1.2, 1.2), GOLD, rnd(.05, .12), rnd(.7, 1.6), -2, .5); }
-        if (k > 0 && k < .1 && !this['s' + i]) { this['s' + i] = 1; for (let q = 0; q < 6; q++) spark(x, h + .1, z, rnd(-1, 1), rnd(.5, 2.4), rnd(-1, 1), GOLD, rnd(.03, .06), rnd(.3, .7), 3, 1); }
-      });
-      sticks.instanceColor.needsUpdate = mirror.instanceColor.needsUpdate = true; fl.done(abs);
-      if (wsum > 1e-4) { cx /= wsum; cz /= wsum; this.fx = cx; this.fz = cz; } else { cx = this.fx ?? pts[0][0]; cz = this.fz ?? pts[0][1]; }
-      const k = ease(span(t, .3, dur + .5)), wide = Math.max(14.4 / (2 * .2867 * aspect), 12.5 / (2 * .2867));
-      const dist = Math.exp(mix(Math.log(5.2), Math.log(wide), k)), pitch = mix(.13, 1.02, ease(span(t, .9, dur + .4))), yaw = mix(-.55, 0, k) + Math.sin(abs * .3) * .02;
-      const follow = 1 - ease(span(t, dur * .45, dur + .2));
-      const tx = cx * follow, tz = cz * follow, ty = mix(1.05, .2, k) + Math.max(0, t - dur - 2) ** 2 * 5;
-      cam.up.set(0, 1, 0);
-      cam.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * dist, ty + Math.sin(pitch) * dist, tz + Math.cos(yaw) * Math.cos(pitch) * dist);
-      cam.lookAt(tx, ty, tz);
-    },
-    reset() { for (let i = 0; i < n; i++) this['f' + i] = this['s' + i] = 0; this.fx = this.fz = undefined; }
-  };
-})();
 
-/* ------------------------------------------------------------------ scene three: the cake */
+/* ------------------------------------------------------------------ the cake that counts down */
 // two tiers: days and hours stand on the top one, minutes and seconds on the bottom one
 const cake = new T.Scene(), R = 5.0, HALF = 5.3, TABLE = -2.35, R2 = 3.3, Z2 = -1.75, UP = 3.2;
 const sky = new T.Mesh(quadG, new T.ShaderMaterial({ vertexShader: G.FSV, fragmentShader: G.skyFrag, uniforms: { uGain: F(1), uFlash }, depthTest: false, depthWrite: false }));
@@ -201,7 +160,7 @@ sky.frustumCulled = false; sky.renderOrder = -10; cake.add(sky);
 // lights far behind, out of focus
 const bokeh = (() => {
   const n = 130, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1), p = new Float32Array(n * 4), c = new Float32Array(n * 4);
-  const tint = [[1.6, .66, .15], [1.5, .54, .11], [1.7, .84, .30], [1.6, .60, .13], [1.3, .36, .14], [.16, .32, .62]];
+  const tint = [[.16, .30, .62], [.20, .34, .60], [.12, .22, .50], [1.3, .50, .12], [.22, .34, .55], [.14, .28, .60]];
   g.index = q.index; g.setAttribute('position', q.attributes.position);
   for (let i = 0; i < n; i++) {
     const z = srnd(-34, -11), sp2 = (30 - z) * .30; p.set([srnd(-sp2, sp2), srnd(-6, 22), z, srnd(.35, 1) ** 2 * 2.3], i * 4);
@@ -415,56 +374,30 @@ function bake(back) {
 }
 let baked = -1;
 
-/* ---- the name in light ---- */
-const ink = (() => {
-  const P = [], U = [], I = [], pen = []; let tot = 0; const L = NAME.map(s => { let a = 0; const o = [0]; for (let i = 1; i < s.length; i++) o.push(a += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1])); tot += a; return o; });
-  const k = 1 / 740, X = p => (p[0] - 431) * k, Y = p => -(p[1] - 212) * k, w = .034; let base = 0;
-  NAME.forEach((s, j) => { const st = P.length / 3; s.forEach((p, i) => { const a = s[Math.max(0, i - 1)], b = s[Math.min(s.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, u = (base + L[j][i]) / tot; for (const e of [-1, 1]) { P.push(X(p) + dy / l * w * e, Y(p) + dx / l * w * e, j * .002); U.push(u, e); } if (i) { const q = st + i * 2; I.push(q - 2, q - 1, q, q, q - 1, q + 1); } pen.push([u, X(p), Y(p)]); }); base += L[j].at(-1); });
-  const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('aUV', new T.BufferAttribute(new Float32Array(U), 2)); g.setIndex(I);
-  const u = { uHead: F(0), uT: F(0), uGain: F(1) }, m = new T.Mesh(g, new T.ShaderMaterial({ vertexShader: G.inkVert, fragmentShader: G.inkFrag, uniforms: u, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide }));
-  m.frustumCulled = false; m.renderOrder = 4; cake.add(m);
-  return { m, u, at(h) { let i = pen.findIndex(p => p[0] >= h); if (i < 0) i = pen.length - 1; const p = pen[i]; return m.localToWorld(new T.Vector3(p[1], p[2], 0)); } };
+/* ---- his portrait, behind the cake ---- */
+const card = (() => {
+  const u = { ...lit, tMe: mu.tMe, tAux: mu.tAux, uGain: F(2), uCold: F(1), uLow: F(1500) }, m = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({ vertexShader: N.cardVert, fragmentShader: N.cardFrag, uniforms: u, transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor }));
+  m.frustumCulled = false; m.renderOrder = -3; cake.add(m); return { m, u };
 })();
-const star = (() => { const u = { uPos: { value: new T.Vector3() }, uSize: F(1), uT: F(0), uGain: F(0) }, m = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({ vertexShader: G.starVert, fragmentShader: G.starFrag, uniforms: u, transparent: true, depthWrite: false, blending: T.AdditiveBlending })); m.frustumCulled = false; m.renderOrder = 7; cake.add(m); m.visible = false; return { m, u }; })();
-
-/* ---- confetti ---- */
-const conf = (() => {
-  const n = 340, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1), v = new Float32Array(n * 3), r = new Float32Array(n * 4), c = new Float32Array(n * 3), pal = [HUE.teal, HUE.pig, HUE.toy, HUE.juice, HUE.yellow, HUE.cream, HUE.violet, HUE.green].map(lin);
-  g.index = q.index; g.setAttribute('position', q.attributes.position);
-  for (let i = 0; i < n; i++) { const a = rnd(6.28), s = Math.sqrt(rnd()) * 8.5; v.set([Math.cos(a) * s, rnd(9, 25), Math.sin(a) * s * .9 + 1.5], i * 3); r.set([rnd(), rnd(), rnd(), rnd()], i * 4); const k = pal[i % pal.length]; c.set([k.x, k.y, k.z], i * 3); }
-  g.setAttribute('aVel', new T.InstancedBufferAttribute(v, 3)); g.setAttribute('aRnd', new T.InstancedBufferAttribute(r, 4)); g.setAttribute('aCol', new T.InstancedBufferAttribute(c, 3)); g.instanceCount = n;
-  const u = { ...lit, uAge: F(0), uWide: F(1), uFrom: { value: new T.Vector3(0, -.5, 0) } }, m = new T.Mesh(g, new T.ShaderMaterial({ vertexShader: G.confVert, fragmentShader: G.confFrag, uniforms: u, side: T.DoubleSide })); m.frustumCulled = false; m.visible = false; cake.add(m); return { m, u, go() { m.visible = true; u.uAge.value = .001; } };
-})();
-
-/* ---- fireworks ---- */
-const shells = [], shine = new T.Vector3();
-const FIRE = [[5, 1.1, .8], [5, 2.6, .5], [.7, 2.7, 4.2], [4.6, 1.3, 2.0], [2.8, 1.2, 5], [1.2, 4, 1.4]].map(a => new T.Vector3(...a));
-function rocket(x, y, z) { shells.push({ x, y: TABLE, z, ty: y, t: 0, c: FIRE[Math.floor(rnd(6))] }); snd.fx.whistle(); }
-function burst(x, y, z, c) {
-  const n = 105, sp0 = rnd(4.6, 6.6), c2 = Math.random() < .5 ? HOT : FIRE[Math.floor(rnd(6))];
-  for (let i = 0; i < n; i++) { const u = rnd(-1, 1), a = rnd(6.283), r = Math.sqrt(1 - u * u), s = sp0 * (i % 3 ? 1 : .55) * rnd(.92, 1.06); spark(x, y, z, Math.cos(a) * r * s, u * s, Math.sin(a) * r * s, i % 3 ? c : c2, rnd(.12, .20), rnd(1.1, 2.0), 1.5, 1.35); }
-  shine.addScaledVector(c, .10); snd.fx.pop(0, .42);
-}
-function stepShells(dt) {
-  for (let i = shells.length - 1; i >= 0; i--) { const s = shells[i]; s.t += dt; const k = clamp(s.t / .8); s.y = mix(TABLE + 1, s.ty, 1 - (1 - k) ** 2); spark(s.x + Math.sin(s.t * 30) * .04, s.y, s.z, rnd(-.3, .3), rnd(-1.4, 0), 0, GOLD, .08, .45, 1, 1); if (k >= 1) { burst(s.x, s.y, s.z, s.c); shells.splice(i, 1); } }
-  shine.multiplyScalar(Math.exp(-dt * 3.4)); uFlash.value.copy(shine);
-}
-const skyShot = () => { const w = homeView.halfW; rocket(rnd(-w * .85, w * .85), homeView.top - rnd(.6, 4.2), rnd(-9, -5)); };
 
 /* ---- camera and layout for the cake ---- */
 function layout() {
   // wide screens: name on the left, cake on the right. Tall screens: name above the cake.
   const side = aspect > 1.42, P = side ? .285 : .33, tan = .2867, sn = Math.sin(P), cs = Math.cos(P), nz = side ? 1 : -2.6;
   let d, tx, ty, nx, sN, nw;
-  if (side) { const half = Math.max(5.75, 9.3 / aspect); d = half / tan; ty = 1.22; const W2 = half * aspect; tx = -(W2 - 5.75) * .92; nx = tx - W2 * .55 ; nw = Math.min(W2 * .68, 7.2); sN = half * .20; }
+  if (side) { const half = Math.max(5.75, 9.3 / aspect); d = half / tan; ty = 1.22; const W2 = half * aspect; tx = -(W2 - 5.75) * .92; nx = tx - W2 * .55 ; nw = Math.min(W2 * .68, 7.2); sN = -half * .34; }
   else { d = Math.max(8.15 / (2 * tan * aspect), 8.6 / tan); const half = d * tan; tx = nx = 0; ty = mix(1.5, .90, clamp((1.2 - aspect) / .7)); nw = Math.min(6.7, half * aspect * 1.70); sN = Math.min(half * .80, 6.35); }
   const half = d * tan, ny = ty + (sN + nz * sn) / cs;
   homeView = { d, P, tx, ty, half, side, halfW: (d + 7) * tan * aspect, top: ty + half + 2.2, name: new T.Vector3(nx, ny, nz), nw };
-  ink.m.position.copy(homeView.name); ink.m.scale.setScalar(nw); ink.m.rotation.x = -P * .9; ink.m.updateMatrixWorld();
+  // head height in cake units; the portrait is 1500 photo pixels tall and his head about 1120 of them
+  const head = side ? Math.min(half * 1.16, half * aspect * .62) : Math.min(half * .56, half * aspect * 1.34), hs = head / 1120, z = side ? 1 : -5.45, sH = side ? half * .28 : half * .715;
+  card.m.scale.set(1659 * hs, 1500 * hs, 1); card.m.rotation.x = -P;
+  { const cy = ty + (sH + z * sn) / cs; card.m.position.set(nx + (side ? 0 : -.05), cy - (1010 - 930) * hs * cs, z - (1010 - 930) * hs * sn * 0); }
+  card.u.uGain.value = side ? 9.5 : 3.6; card.u.uLow.value = side ? 1640 : 1700;
   toys.forEach(m => m.home.set(m.side * (side ? 4.5 : 2.72), TABLE, side ? 5.0 : 6.2)); homeView.toy = side ? .92 : .82;
   old.set(side ? 0 : 0, TABLE, 6.7); holder.position.copy(old);
   document.body.classList.toggle('side', side);
-  if (side) { const k = d / (d - nz * cs), r = document.documentElement.style; r.setProperty('--nx', `${50 + (nx - tx) / (half * aspect) * 50 * k}%`); r.setProperty('--ny', `${50 - (sN - nw * .20) / half * 50 * k}%`); }
+  if (side) { const k = d / (d - nz * cs), r = document.documentElement.style; r.setProperty('--nx', `${50 + (nx - tx) / (half * aspect) * 50 * k}%`); r.setProperty('--ny', `${50 - sN / half * 50 * k}%`); }
 }
 const look = { yaw: 0, pit: 0, ty: 0, tp: 0, spin: 0 };
 function homeCam(t, crane) {          // crane 0: in front of the name, 1: resting on the cake
@@ -476,12 +409,16 @@ function homeCam(t, crane) {          // crane 0: in front of the name, 1: resti
 
 /* ------------------------------------------------------------------ the film */
 // seconds after the match is struck
-const TM = { puff: 12.0, dark: 13.9, years: 14.9 }; TM.lights = years.at.map(a => a + TM.years); TM.name = TM.years + years.dur + 3.3; TM.cake = TM.name + 4.5; TM.end = TM.cake + 5.0;
+const TM = { puff: 12.0, dark: 13.3, song: 17.5 };          // the song is 17.7 seconds long and starts at the black hole
+TM.years = TM.song + 3.0; TM.found = TM.song + 7.1; TM.now = TM.song + 10.5; TM.small = TM.song + 13.7; TM.end = TM.song + 17.75;
 const LINES = [
-  [.9, 3.5, 'One candle.'],
-  [4.1, 7.0, 'One very serious birthday boy.'],
-  [7.7, 11.6, 'Two girls who can’t wait to blow it out.'],
-  [TM.years + years.dur + .5, TM.name - .9, () => BD.today ? `${BD.age} candles. Today.` : `${BD.age} candles this year.`],
+  [.9, 3.4, 'One candle.'],
+  [4.1, 6.9, 'I was this small.'],
+  [7.7, 11.5, 'And I was not alone.'],
+  [TM.dark + .9, TM.song - .45, 'Now it is only me.'],
+  [TM.found + .5, TM.now - .35, 'I came back to see you.'],
+  [TM.now + .35, TM.small + .2, 'Why did I grow up to see this sadness?'],
+  [TM.small + 1.1, TM.end - .75, 'Stay small.'],
 ];
 let mode = 'wait', t = 0, abs = 0, said = null, party = null, homeT = 0, strikeT = -1, ringGo = 0;
 const match = { x: 1010, y: 742, tx: 1010, ty: 742, on: 0 };
@@ -489,32 +426,64 @@ function say(text) { if (said === text) return; said = text; const s = $('sub');
 function stamp(y) { const s = $('stamp'); if (y === null) { s.classList.remove('on'); return; } const h = `30 12<i>’</i>${two(y % 100)}`; if (s.h !== h) s.innerHTML = s.h = h; s.classList.add('on'); }
 const bars = on => document.documentElement.style.setProperty('--bar', on ? 'var(--barh)' : '0px');
 
+const drift = () => { const px = calm ? 0 : 1; return [(Math.sin(abs * .42) * .015 + look.yaw * .06) * px, (Math.cos(abs * .33) * .008 - look.pit * .04) * px]; };
 function photoFrame(t, dt) {
   const wait = mode === 'wait' || strikeT >= 0, A = clamp((aspect - .5) / 1.2), w = (p, l) => mix(p, l, A), near = Math.max(900, 625 * aspect), wide = Math.max(1530, 1160 * aspect);
   // framing: close on the candle, up to the baby, back to all three
   const [cx, cy, cw] = wait ? [mix(905, 912, A), w(742, 742), w(330, 1010)] : track(t, [[0, w(905, 912), 742, w(330, 1010)], [3.3, w(900, 906), 700, w(350, 960)], [6.0, w(826, 822), w(330, 256), w(470, near)], [7.2, w(826, 822), w(340, 262), w(490, near * 1.03)], [10.4, w(842, 768), w(500, 500), w(1290, wide)], [TM.puff + 1.5, w(842, 768), w(512, 504), w(1230, wide * .96)]]);
   pu.uCam.value.set(cx, cy, cw); pu.uAspect.value = aspect; pu.uT.value = abs;
-  const k = wait ? 0 : t, out = TM.puff, alive = clamp(k * 3) * (k < out ? 1 : Math.max(0, 1 - (k - out) * 9));
-  const gust = Math.exp(-(((k - out + .05) / .26) ** 2)) + .28 * Math.exp(-(((k - 10.9) / .3) ** 2));
-  const fk = flick(abs, .4);
-  pu.uPower.value = alive * (1 + 1.2 * Math.exp(-k * 3.2)) * (.93 + .07 * fk) * (1 - .55 * Math.min(1, gust));
-  pu.uWind.value = gust * 1.4 + .06 * Math.sin(abs * 1.7);
-  pu.uGlow.value = alive * fk * (1 - .6 * Math.min(1, gust)) * mix(.62, 1.18, ease(k / 6)) * (1 + 1.6 * Math.exp(-k * 2.6));
-  pu.uReach.value = mix(200, 780, ease((k - .2) / 8));
-  const ring = wait ? -300 : mix(-120, 2100, clamp((k - .5) / 5.2) ** 1.7);
-  pu.uRing.value = ring; pu.uRingOn.value = wait ? 0 : clamp(k * 1.4 - .5) * (1 - span(k, 3.6, 5.4));
-  pu.uSmoke.value = k > out + .1 ? clamp((k - out - .1) / 3.0) : 0;
-  pu.uExpo.value = wait ? 1.25 + .12 * Math.sin(abs * .8) : mix(1.25, .55, ease(k / 3)) * (1 - span(k, out, out + 1.5) * .72);
-  const px = calm ? 0 : 1; pu.uPar.value.set((Math.sin(abs * .42) * .015 + look.yaw * .06) * px, (Math.cos(abs * .33) * .008 - look.pit * .04) * px);
+  const k = wait ? 0 : t, out = TM.puff, fk = flick(abs, .4);
+  flameAt(k, out, wait ? 0 : 1);
+  pu.uGlow.value *= mix(.62, 1.18, ease(k / 6)) * (1 + 1.6 * Math.exp(-k * 2.6)); pu.uReach.value = mix(200, 780, ease((k - .2) / 8));
+  pu.uRing.value = wait ? -300 : mix(-120, 2100, clamp((k - .5) / 5.2) ** 1.7); pu.uRingOn.value = wait ? 0 : clamp(k * 1.4 - .5) * (1 - span(k, 3.6, 5.4));
+  pu.uExpo.value = wait ? 1.25 + .12 * Math.sin(abs * .8) : mix(1.25, .55, ease(k / 3)) * (1 - span(k, out, out + 1.2) * .85);
+  pu.uPar.value.set(...drift());
   // the match
   if (strikeT >= 0) { strikeT += dt; const q = ease(strikeT / .55); match.x = mix(match.sx, 913, q); match.y = mix(match.sy, 664, q); if (strikeT > .62) { strikeT = -1; begin(); } }
   else if (mode === 'wait') { if (!match.held) { match.tx = mix(905, 912, A) + cw * .17 + Math.sin(abs * .9) * cw * .035; match.ty = 742 + Math.sin(abs * 1.3) * 16; } const f = 1 - Math.exp(-dt * 6); match.x += (match.tx - match.x) * f; match.y += (match.ty - match.y) * f; match.on = Math.min(1, match.on + dt * .9); }
   else { match.on = Math.max(0, match.on - dt * 1.6); match.x += dt * 140; match.y += dt * 90; }
   pu.uMatch.value.set(match.x, match.y, match.on * (.9 + .1 * fk), match.on);
 }
+function flameAt(k, out, on) {                // the candle in the photo: alight until `out`, then smoke
+  const alive = on * clamp(k * 3) * (k < out ? 1 : Math.max(0, 1 - (k - out) * 9)), gust = Math.exp(-(((k - out + .05) / .26) ** 2)) + .28 * Math.exp(-(((k - out + 1.1) / .3) ** 2)), fk = flick(abs, .4);
+  pu.uPower.value = alive * (1 + 1.2 * Math.exp(-k * 3.2)) * (.93 + .07 * fk) * (1 - .55 * Math.min(1, gust)); pu.uWind.value = gust * 1.4 + .06 * Math.sin(abs * 1.7);
+  pu.uGlow.value = alive * fk * (1 - .6 * Math.min(1, gust)); pu.uSmoke.value = k > out + .1 ? clamp((k - out - .1) / 3.0) : 0;
+}
+function photoShot(k, out, wish) {            // the photo again, seen from the other side of the years
+  const A = clamp((aspect - .5) / 1.2), w = (p, l) => mix(p, l, A), wide = Math.max(1530, 1160 * aspect), z = ease(k / (wish ? 9 : 4.2));
+  pu.uCam.value.set(w(842, 768), w(500, 500), mix(w(1560, wide * 1.16), w(1180, wide * .90), z)); pu.uAspect.value = aspect; pu.uT.value = abs;
+  flameAt(k - .25, out, 1); pu.uGlow.value *= 1.12; pu.uReach.value = 780; pu.uRing.value = 2100; pu.uRingOn.value = 0; pu.uExpo.value = .5 * (1 - span(k, out, out + 1)); pu.uMatch.value.set(-900, 0, 0, 0);
+  const [px, py] = drift(); pu.uPar.value.set(px * 1.5, py * 1.4); run(pPhoto, main);
+}
+function gateOver(k, open) { gu.uT.value = abs; gu.uAspect.value = aspect; gu.uOpen.value = mix(.16, .92, ease(open)); gu.uShow.value = 1; run(pGate, main); }
+// The eyes of the two portraits sit at the same place on the screen, so one can melt into the other.
+const eyes = { me: [866, 921, 317.5], small: [822, 266.5, 116] };
+function eyeCam(who, wide) { const [x, y, d] = eyes[who], cw = d * wide; return [x, y + cw / aspect * .055, cw]; }
+function meShot(o) {
+  mu.uCam.value.set(...o.cam); mu.uAspect.value = aspect; mu.uT.value = abs; const fk = flick(abs, 2.2);
+  mu.uGlow.value = o.glow * fk; mu.uCold.value = o.cold; mu.uMirror.value = o.mirror || 0; mu.uLens.value = (o.lens || 0) * fk; mu.uThread.value = o.thread || 0; mu.uCakeW.value = o.cakeW || 0; mu.uPower.value = (o.cakeW ? 1 : 0) * (.93 + .07 * fk); mu.uWind.value = .06 * Math.sin(abs * 1.3); if (o.cakeAt) mu.uCakeAt.value.set(...o.cakeAt);
+  const [px, py] = drift(); mu.uPar.value.set(px * 1100, py * 1100); run(pMe, o.to || main);
+}
+function aloneFrame(k, len) {                 // him, one small cake, one candle, then into the flame
+  const tall = aspect < 1, W0 = tall ? 1330 : Math.max(2500, 1500 * aspect), base = [866, tall ? 1090 : 985, W0], cw = tall ? 700 : 620, H0 = W0 / aspect, cakeX = tall ? 866 : 866 + 860, cakeY = base[1] + H0 * (tall ? .345 : .30), fl = [cakeX + .0025 * cw, cakeY - .77 * cw];
+  if (!tall) base[0] += 330;
+  const go = ease(span(k, len - 1.15, len + .1)) ** 1.4, slow = 1 - .06 * span(k, 0, len);
+  meShot({ cam: [mix(base[0], fl[0], Math.min(1, go * 1.6)), mix(base[1], fl[1], Math.min(1, go * 1.6)), base[2] * slow * Math.exp(mix(0, Math.log(.035), go))], glow: .78 * clamp(k / 1.3), cold: .8 * clamp(k / 1.6), cakeW: cw, cakeAt: [cakeX, cakeY] });
+  return go;
+}
+function holeFrame(k, len) {
+  if (!bent) { run(pBend, bendT); bent = true; }
+  const tall = aspect < 1, far = tall ? 44 : 27, q = k / len;
+  hu.uT.value = abs + 4; hu.uAspect.value = aspect; hu.uTurn.value = -.20 + q * .16; hu.uZoom.value = far * Math.exp(mix(0, Math.log(.13), ease(q) ** 1.3)) * mix(1.35, 1, ease(k / 1.2)); hu.uGain.value = clamp(k * 2.2) * 1.25; run(pHole, main);
+}
+const LONG = 30;
+function yearsFrame(k, len) {
+  const q = clamp(k / len), z = mix(0, LONG - (aspect < 1 ? 1.62 : 1.38), 1 - (1 - q) ** 2.1);
+  cu.uT.value = abs; cu.uAspect.value = aspect; cu.uZ.value = z; cu.uEnd.value = LONG; cu.uSpeed.value = 1 - q; cu.uRoll.value = .35 * (1 - ease(q)); cu.uGain.value = clamp(k * 1.8); run(pTime, main);
+}
 
 function begin() {
-  if (mode !== 'wait') return; mode = 'film'; t = 0; document.body.classList.remove('home'); document.body.classList.add('film'); bars(true); years.reset(); ink.u.uHead.value = 0; snd.newReel(); snd.score(TM); $('open').hidden = true;
+  if (mode !== 'wait') return; mode = 'film'; t = 0; document.body.classList.remove('home'); document.body.classList.add('film'); bars(true); snd.newReel(); snd.score(TM); $('open').hidden = true;
   nums.forEach(s => { s.rise = s.want = 0; s.lit = s.pw = 0; }); words.forEach(s => { s.rise = s.want = 0; s.lit = s.pw = 0; }); party = null;
 }
 function strike() {
@@ -522,13 +491,13 @@ function strike() {
   match.sx = match.x; match.sy = match.y; match.on = 1; strikeT = 0; $('open').style.opacity = 0;
 }
 function goHome(fast) {
-  if (mode === 'home') return; mode = 'home'; homeT = fast ? 0 : 99; document.body.classList.remove('film'); document.body.classList.add('home'); $('open').hidden = true; bars(false); stamp(null); ink.u.uHead.value = 1; star.m.visible = false;
+  if (mode === 'home') return; mode = 'home'; homeT = 0; if (!fast) for (const s of nums.concat(words)) { s.want = s.rise = s.lit = s.pw = 0; s.to = undefined; } document.body.classList.remove('film'); document.body.classList.add('home'); $('open').hidden = true; bars(false); stamp(null);
   if (fast) { snd.newReel(); pFinal.u.uFade.value = 0; }
-  if (BD.today) { nums.forEach(s => { s.want = 0; s.light(0); }); celebrate(true); } else arrive(fast ? .05 : 0);
+  if (BD.today) { setRows(); nums.forEach(s => { s.want = 0; s.light(0); }); celebrate(); } else arrive(fast ? .05 : .16);
   homeLine();
 }
 function arrive(gap) { setRows(); showTime(true); if (mode === 'home') { oldLit.to = 1; oldLit.wait = .2; } nums.forEach((s, i) => { s.want = s.used ? 1 : 0; if (s.lit < .5) s.light(1, .35 + i * gap); }); }
-const homeLine = () => { const d = new Date(BD.at + ZONE).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }); say(party ? (BD.today ? `Happy birthday, Kader. ${BD.age} today.` : 'Happy birthday, Kader.') : `Kader turns ${BD.age} on ${d} 30 December.`); };
+const homeLine = () => { const d = new Date(BD.at + ZONE).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }); say(BD.today ? `${BD.age} today. Happy birthday to me.` : `Kader turns ${BD.age} on ${d} 30 December.`); };
 
 function showTime(now) {
   const L = left(), s = String(L.d).padStart(3, '0') + two(L.h) + two(L.m) + two(L.c); nums.forEach((n, i) => n.put(s[i], now));
@@ -538,26 +507,28 @@ showTime.s = -1;
 function blow() {
   if (mode !== 'home' || party) return; party = { t: 0, stay: false }; say('Make a wish.'); $('blow').disabled = true; snd.fx.puff(0, .7);
 }
-function celebrate(stay) { party = { t: stay ? 1.7 : 0, stay }; $('blow').disabled = true; }
+function celebrate() { words.forEach((s, i) => { s.want = 1; s.light(1, .4 + i * .1); }); oldLit.to = 1; oldLit.wait = .2; $('blow').disabled = false; }
+// He blows, it goes dark, and for a moment he is back at the old table.
+const WISH = { photo: 2.6, out: 12.4, back: 14.2, end: 16.6 };
 function partyFrame(dt) {
   if (!party) return; const p = party, a = p.t, b = (p.t += dt), hit = x => a < x && b >= x;
   wind = 1.5 * Math.exp(-(((b - .45) / .3) ** 2));
-  if (a === 0 || (!p.out && b > .2)) { if (!p.out) { p.out = 1; nums.concat(words).forEach(s => { if (s.lit) s.light(0, .12 + (s.x + 3) * .07); }); oldLit.to = 0; oldLit.wait = .75; } }
-  if (hit(1.9)) { nums.forEach(s => (s.want = 0)); }
-  if (hit(2.2)) { skyShot(); say(BD.today ? `Happy birthday, Kader. ${BD.age} today.` : 'Happy birthday, Kader.'); }
-  if (hit(2.7)) { words.forEach(s => (s.want = 1)); snd.newReel(); snd.tune(.55, .50, true); }
-  if (hit(3.0)) { oldLit.to = 1;  words.forEach((s, i) => s.light(1, .25 + i * .085)); conf.go(); snd.fx.boom(0, .8); }
-  if (hit(8.6)) conf.go();
-  if (b > 2.6 && b < (p.stay ? 1e9 : 14.5)) { p.next = (p.next ?? 2.9) - 0; if (b > p.next) { skyShot(); if (Math.random() < .45 && b < 14) skyShot(); p.next = b + (b < 15 ? rnd(.45, 1.0) : rnd(2.2, 4.5)); } }
-  if (p.stay && hit(7)) $('blow').disabled = false;
-  if (!p.stay && hit(15.6)) { words.forEach((s, i) => s.light(0, i * .04)); snd.fx.puff(0, .3); }
-  if (!p.stay && hit(16.6)) words.forEach(s => (s.want = 0));
-  if (!p.stay && hit(17.2)) { party = null; $('blow').disabled = false; arrive(.12); homeLine(); }
+  if (!p.out && b > .2) { p.out = 1; nums.concat(words).forEach(s => { if (s.lit) s.light(0, .12 + (s.x + 3) * .07); }); oldLit.to = 0; oldLit.wait = .75; }
+  if (hit(WISH.photo - .3)) { snd.newReel(); snd.song(.3, 7.05, .9); }
+  if (hit(WISH.photo + 1.6)) say('I wish I was small again.');
+  if (hit(WISH.photo + 6.4)) say(null);
+  if (hit(WISH.out - .1)) snd.fx.puff(0, .4);
+  if (hit(WISH.back)) { (BD.today ? words : nums.filter(s => s.used)).forEach((s, i) => s.light(1, i * .14)); oldLit.to = 1; oldLit.wait = .1; }
+  if (hit(WISH.end)) { party = null; $('blow').disabled = false; homeLine(); }
+}
+function memory(p) {                          // the photo inside the wish
+  const k = p - WISH.photo, out = WISH.out - WISH.photo; photoShot(k, out, true);
+  gateOver(k, clamp(k / 6)); return clamp(k / 1.5) * (1 - span(k, out + .5, out + 1.5));
 }
 
 function cakeFrame(t, dt, crane) {
   setRows();
-  if (mode === 'home' && !party && !BD.today) { showTime(); if (baked !== left().d) bake(threeDays ? nums.slice(0, 5) : nums.slice(1, 5)); if (left().s <= 0) { BD = birthday(); if (BD.today) { party = { t: 0, stay: true }; $('blow').disabled = true; snd.fx.puff(0, .5); } } }
+  if (mode === 'home' && !party && !BD.today) { showTime(); if (baked !== left().d) bake(threeDays ? nums.slice(0, 5) : nums.slice(1, 5)); if (left().s <= 0) { BD = birthday(); if (BD.today) { nums.forEach(s => { s.want = 0; s.light(0); }); celebrate(); homeLine(); } } }
   if (mode === 'home' && BD.today && !birthday().today) { BD = birthday(); party = null; threeDays = null; words.forEach(s => { s.want = 0; s.light(0); }); arrive(.1); homeLine(); $('blow').disabled = false; }
   for (const s of nums) s.step(dt, abs); for (const s of words) s.step(dt, abs);
   // hand the brightest flames to the shaders
@@ -566,58 +537,56 @@ function cakeFrame(t, dt, crane) {
   oldLit.pw += (oldLit.now - oldLit.pw) * (1 - Math.exp(-dt * 7)); const op = oldLit.pw * flick(abs, 31); oldLit.power = op; oldLit.top.set(old.x, old.y + holder.top + .20, old.z);
   fl.set(22, old.x, old.y + holder.top - .03, old.z, .62, op, wind, oldLit.smoke); oldWax.uniforms.uOwn.value.set(old.x, old.y + holder.top + .1, old.z, op); fl.done(abs);
   const all = nums.concat(words, oldLit).filter(s => s.power > .01).sort((a, b) => b.power - a.power); let sum = 0;
-  for (let i = 0; i < NL; i++) { const s = all[i]; if (s) { uL.value[i].set(s.top.x, s.top.y + .22, s.top.z, s.power * (s === oldLit ? 1.5 : all.length > 10 ? .47 : .80)); sum += s.power; } else uL.value[i].w = 0; }
+  for (let i = 0; i < NL; i++) { const s = all[i]; if (s) { uL.value[i].set(s.top.x, s.top.y + .22, s.top.z, s.power * (s === oldLit ? 1.05 : all.length > 10 ? .30 : .50)); sum += s.power; } else uL.value[i].w = 0; }
   const glow = clamp(sum / 8);
-  uFill.value.set(.075, .040, .022).multiplyScalar(glow).add(new T.Vector3(.006, .008, .018));
+  uFill.value.set(.034, .022, .018).multiplyScalar(glow).add(new T.Vector3(.005, .008, .020));
   { const w = words[6].rise; pipes.forEach(p => (p.m.material.uniforms.uShow.value = clamp(1 - w * 2.2))); }
   cakeMat.uniforms.uMode.value += (clamp(words[6].rise * 1.4) - cakeMat.uniforms.uMode.value) * (1 - Math.exp(-dt * 6));
-  stepShells(dt); if (conf.m.visible) { conf.u.uAge.value += dt; conf.u.uWide.value = aspect > 1 ? 1.35 : .72; if (conf.u.uAge.value > 14) conf.m.visible = false; }
-  bokeh.uT.value = abs; bokeh.uWide.value = Math.max(.62, aspect * 1.15); bokeh.uGain.value = mix(.35, 1, clamp(crane)) * (party ? mix(.45, 1, clamp((party.t - 2.5) / 2)) : 1);
-  ink.u.uT.value = abs; ink.u.uGain.value += ((party && party.t < 2.4 ? .22 : .82) - ink.u.uGain.value) * (1 - Math.exp(-dt * 3));
-  toys.forEach((m, i) => { m.hop += dt; const h = m.hop < .9 ? Math.abs(Math.sin(m.hop / .45 * Math.PI)) * (m.hop < .45 ? 1.0 : .38) : 0, dance = party && party.t > 3 ? Math.abs(Math.sin(abs * 5.4 + i * 1.6)) * .22 : 0; const sq = m.hop < .9 ? 1 - .16 * Math.cos(m.hop / .45 * Math.PI * 2) * Math.exp(-m.hop * 2.5) : 1; m.position.set(m.home.x, m.home.y + h + dance, m.home.z); m.rotation.set(0, -m.side * .42 + Math.sin(abs * .7 + i) * .05 + (m.hop < .9 ? Math.sin(m.hop * 7) * .5 * m.side : 0), Math.sin(abs * 1.1 + i * 2) * .025 + dance * .3 * Math.sin(abs * 2.7)); const s = homeView.toy ?? 1; m.scale.set((2 - sq) * s, sq * s, (2 - sq) * s); });
+  bokeh.uT.value = abs; bokeh.uWide.value = Math.max(.62, aspect * 1.15); bokeh.uGain.value = .55 * (.5 + .5 * glow); sky.material.uniforms.uGain.value = .62;
+  card.u.uCold.value = .55 + .25 * glow;
+  toys.forEach((m, i) => { m.hop += dt; const h = m.hop < .9 ? Math.abs(Math.sin(m.hop / .45 * Math.PI)) * (m.hop < .45 ? 1.0 : .38) : 0, dance = 0; const sq = m.hop < .9 ? 1 - .16 * Math.cos(m.hop / .45 * Math.PI * 2) * Math.exp(-m.hop * 2.5) : 1; m.position.set(m.home.x, m.home.y + h + dance, m.home.z); m.rotation.set(0, -m.side * .42 + Math.sin(abs * .7 + i) * .05 + (m.hop < .9 ? Math.sin(m.hop * 7) * .5 * m.side : 0), Math.sin(abs * 1.1 + i * 2) * .025 + dance * .3 * Math.sin(abs * 2.7)); const s = homeView.toy ?? 1; m.scale.set((2 - sq) * s, sq * s, (2 - sq) * s); });
   homeCam(abs, crane);
-}
-
-function writeName(q, dt) {
-  // q 0..1 over the writing; the pen slows a little in the curves
-  const h = clamp(q); ink.u.uHead.value = h <= 0 ? -1 : h; const p = ink.at(h), live = q > 0 && q < 1.0;
-  star.m.visible = q > -.25 && q < 1.12; star.u.uPos.value.copy(p); star.u.uSize.value = homeView.nw * .42; star.u.uT.value = abs; star.u.uGain.value = q < 0 ? clamp((q + .25) * 5) : q > 1 ? clamp(1 - (q - 1) / .12) : 1;
-  if (star.m.visible) { const s = homeView.nw / 6; for (let i = 0; i < Math.min(26, dt * 520); i++) { const a = rnd(6.28), v = rnd(1, 6.5) * s; spark(p.x, p.y, p.z, Math.cos(a) * v, Math.sin(a) * v + .6, rnd(-1.5, 2.5) * s, Math.random() < .3 ? HOT : GOLD, rnd(.035, .10) * s, rnd(.25, live ? 1.5 : .6), 5.5 * s, 2.2); } }
 }
 
 let scene = null;
 const enter = a => { if (act !== a) { act = a; size(); tune.reset(); } };
 function frame(dt) {
-  abs += dt; look.yaw += (look.ty - look.yaw) * (1 - Math.exp(-dt * 5)); look.pit += (look.tp - look.pit) * (1 - Math.exp(-dt * 5)); if (!drag) { const r = Math.exp(-dt * .9); look.spin *= r; look.ty = look.hx * .10 + look.spin; }
-  let fade = 1, white = 0, grain = .05, cakeOn = false;
-  if (mode === 'film') t += dt;
-  enter(mode === 'wait' || t < TM.dark && mode === 'film' ? 'photo' : mode === 'film' && t < TM.name - .35 ? 'y' : 'c');
-  cam.aspect = aspect; cam.updateProjectionMatrix(); spM.uniforms.uScale.value = H / (2 * .2867);
-  gl.setRenderTarget(main);
-  if (mode === 'wait' || t < TM.dark && mode === 'film') {
-    photoFrame(t, dt); grain = .075; fade = mode === 'wait' ? clamp(abs / 1.6) : 1 - span(t, TM.dark - .7, TM.dark); run(pPhoto, main);
-    if (mode === 'film') { white = .55 * Math.exp(-t * 7); }
-  } else if (mode === 'film' && t < TM.name - .35) {
-    const y = t - TM.years; if (scene !== 'y') { scene = 'y'; years.s.add(sparks); }
-    fade = y < 0 ? 0 : clamp(y * 3); white = .8 * Math.max(0, span(t, TM.name - 1.2, TM.name - .4)) ** 2.4;
-    years.draw(y, abs); stepSparks(dt); gl.setClearColor(0, 1); gl.clear(); gl.render(years.s, cam);
-  } else {
-    if (scene !== 'c') { scene = 'c'; cake.add(sparks); for (let i = 0; i < SP; i++) sp.l[i] = 0; if (mode === 'film') { arrive(0); for (const s of nums.concat(words)) { s.want = s.rise = s.lit = s.pw = 0; s.to = undefined; } Object.assign(oldLit, { to: 0, now: 0, was: 0, wait: 0, pw: 0, smoke: 0 }); } }
-    let crane = 1;
-    if (mode === 'film') {
-      const y = t - TM.name; white = .8 * Math.exp(-Math.max(0, y + .35) * 5.5); writeName((y - .45) / 3.5, dt); crane = span(t, TM.cake - .9, TM.end - .7);
-      showTime(true); if (y > 3.6) document.body.classList.remove('film');
-      if (y > 4.2 && !TM.fell) { TM.fell = 1; const set = BD.today ? words : nums.filter(s => s.used); oldLit.to = 1; oldLit.wait = .5; set.forEach((s, i) => { s.want = 1; s.rise = -i * .16; s.light(1, 1.6 + i * (BD.today ? .13 : .22)); setTimeout(() => snd.fx.light(0, 72 + [0, 2, 4, 5, 7, 9, 11, 12][i % 8]), (1.5 + i * .22) * 1000); }); }
-      if (t > TM.end) { const k = homeView; goHome(false); }
-    } else { homeT += dt; fade = homeT < 50 ? clamp(homeT * 1.4) : 1; partyFrame(dt); if (!party) wind *= Math.exp(-dt * 3); star.m.visible = false; }
-    cakeFrame(t, dt, crane); stepSparks(dt); gl.setClearColor(0, 1); gl.clear(); gl.render(cake, cam); cakeOn = true;
+  abs += dt; look.yaw += (look.ty - look.yaw) * (1 - Math.exp(-dt * 5)); look.pit += (look.tp - look.pit) * (1 - Math.exp(-dt * 5)); if (!drag) { const r = Math.exp(-dt * .9); look.spin *= r; look.ty = look.hx * .07 + look.spin; }
+  let fade = 1, white = 0, grain = .06; if (mode === 'film') t += dt;
+  if (mode === 'film' && t >= TM.end) goHome(false);
+  const film = mode === 'film', S = t - TM.song, wish = mode === 'home' && party && party.t > WISH.photo && party.t < WISH.out + 1.5;
+  enter(mode === 'wait' || wish || film && (t < TM.song || t >= TM.found) ? 'photo' : film ? 'y' : 'c');
+  if (mode === 'wait' || film && t < TM.dark) {
+    photoFrame(t, dt); grain = .075; fade = mode === 'wait' ? clamp(abs / 1.6) : 1 - span(t, TM.dark - .6, TM.dark - .05); if (film) white = .55 * Math.exp(-t * 7); run(pPhoto, main);
+  } else if (film && t < TM.song) { const go = aloneFrame(t - TM.dark, TM.song - TM.dark); grain = .075; white = 1.1 * go ** 5; }
+  else if (film && t < TM.years) { holeFrame(S, 3); white = .9 * Math.exp(-S * 4.5); fade = 1 - span(S, 2.45, 2.95); }
+  else if (film && t < TM.found) { const k = t - TM.years; yearsFrame(k, TM.found - TM.years); white = .5 * span(k, 3.75, 4.1) ** 2; }
+  else if (film && t < TM.now) { const k = t - TM.found; photoShot(k, 1e3); gateOver(k, k / 3); white = .5 * Math.exp(-k * 5); fade = 1 - span(k, 3.1, 3.4) * .85; }
+  else if (film) {
+    // face to face
+    const k = t - TM.now, m = ease(span(t, TM.small, TM.small + 1.5)), tall = aspect < 1, wide = (tall ? 4.35 : Math.max(8.6, 4.45 * aspect)) * (1 - .10 * span(k, 0, 7.2)), out = TM.end - TM.now - .95;
+    if (m < 1) meShot({ cam: eyeCam('me', wide), glow: .80 * clamp(k / .8), cold: .8, mirror: .045 * clamp(k / 1.2), lens: .38 * clamp(k / 1.4), thread: 1 });
+    if (m > 0) {
+      const to = m < 1 ? sideT : main, keep = main; if (m < 1) { sideT.setSize(W, H); main = sideT; }
+      photoShot(k, out); pu.uCam.value.set(...eyeCam('small', wide)); pu.uPar.value.multiplyScalar(.6); run(pPhoto, main); main = keep;
+      if (m < 1) { xu.a.value = flatT.texture; xu.k.value = m; run(pMelt, solidT.width === W ? solidT : (solidT.setSize(W, H), solidT)); shown = solidT; }
+    }
+    fade = 1 - span(k, out + .35, out + .9);
+  } else if (wish) { fade = memory(party.t); partyFrame(dt); }
+  else {
+    if (scene !== 'c') { scene = 'c'; cake.add(sparks); }
+    cam.aspect = aspect; cam.updateProjectionMatrix(); spM.uniforms.uScale.value = H / (2 * .2867); gl.setRenderTarget(main);
+    homeT += dt; fade = homeT < 50 ? clamp(homeT * .8) : 1; partyFrame(dt); if (!party) wind *= Math.exp(-dt * 3);
+    cakeFrame(t, dt, 1); stepSparks(dt); gl.setRenderTarget(main); gl.setClearColor(0, 1); gl.clear(); gl.render(cake, cam);
   }
   if (mode === 'film') {
-    const l = LINES.find(([a, b]) => t >= a && t < b); say(l ? (typeof l[2] === 'function' ? l[2]() : l[2]) : null);
-    const y = t - TM.years; if (y > -1.0 && t < TM.name - .6) { let n = 0; for (const a of years.at) if (y >= a) n++; stamp(BORN + BD.age - years.n + n); } else stamp(null);
+    const l = LINES.find(([a, b]) => t >= a && t < b); say(l ? l[2] : null);
+    // the date in the corner runs backwards, from this year to the day he was born
+    if (t > TM.song - .2 && t < TM.found - .1) stamp(Math.round(mix(BD.year, BORN, ease(span(t, TM.years + .1, TM.found - .5))))); else stamp(null);
   }
-  pFinal.u.uFade.value = fade; pFinal.u.uFlashW.value = white; pFinal.u.uGrain.value = grain; lens(abs);
+  pFinal.u.uFade.value = fade; pFinal.u.uFlashW.value = white; pFinal.u.uGrain.value = grain; lens(abs, shown || main); shown = null;
 }
+let shown = null;
 
 /* ------------------------------------------------------------------ hands on */
 let drag = null; look.hx = 0;
@@ -632,15 +601,14 @@ addEventListener('pointerup', e => {
   if (!drag) return; const d = drag; drag = null; if (d.moved || mode !== 'home') return;
   snd.start(); const v = new T.Vector3(); let hit = null;
   for (const m of toys) { v.set(m.position.x, m.position.y + 1.1, m.position.z).project(cam); const r = 1.35 / (homeView.d * .2867) * innerHeight / 2; if (Math.hypot((v.x + 1) / 2 * innerWidth - e.clientX, (1 - v.y) / 2 * innerHeight - e.clientY) < r) hit = m; }
-  if (hit) { hit.hop = 0; snd.fx.squeak(); return; }
-  const n = new T.Vector3(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2, .5).unproject(cam).sub(cam.position).normalize(), k = (-7 - cam.position.z) / n.z, p = cam.position.clone().addScaledVector(n, k); if (p.y > 2) rocket(p.x, p.y, -7);
+  if (hit) { hit.hop = 0; snd.fx.light(0, hit.side < 0 ? 69 : 72); }
 });
 addEventListener('pointercancel', () => (drag = null));
 canvas.addEventListener('click', () => { if (mode === 'wait' && ready) { snd.start(); strike(); } });
 $('go').onclick = () => { snd.start(); strike(); };
 $('skip').onclick = () => goHome(true);
-$('blow').onclick = () => { snd.start(); if (BD.today) { party = { t: 0, stay: true }; say('Make a wish.'); $('blow').disabled = true; snd.fx.puff(0, .7); } else blow(); };
-$('again').onclick = () => { snd.start(); conf.m.visible = false; shells.length = 0; mode = 'wait'; TM.fell = 0; scene = null; Object.assign(match, { x: 1010, y: 742, on: 1, held: false }); strikeT = -1; $('blow').disabled = false; say(null); begin(); };
+$('blow').onclick = () => { snd.start(); blow(); };
+$('again').onclick = () => { snd.start(); mode = 'wait'; scene = null; Object.assign(match, { x: 1010, y: 742, on: 1, held: false }); strikeT = -1; $('blow').disabled = false; say(null); begin(); };
 $('snd').onclick = () => { snd.start(); const v = !snd.isOn(); snd.setOn(v); $('snd').setAttribute('aria-pressed', v); $('snd').setAttribute('aria-label', v ? 'Turn the sound off' : 'Turn the sound on'); $('waves').toggleAttribute('hidden', !v); $('mute').toggleAttribute('hidden', v); };
 addEventListener('resize', size);
 document.addEventListener('visibilitychange', () => snd.pause(document.hidden));
@@ -663,14 +631,15 @@ function loop(n) {
   requestAnimationFrame(loop); const ms = n - last, dt = Math.min(.25, ms / 1000 || .016); last = n; if (document.hidden) return;
   frame(dt); tune.add(ms);
 }
+let bent = false;
 async function warm() {                       // prepare the later scenes while the match is still burning
-  try { await gl.compileAsync(years.s, cam); await gl.compileAsync(cake, cam); if (mode !== 'wait' || strikeT >= 0) return; gl.setRenderTarget(solidT); gl.render(years.s, cam); gl.render(cake, cam); gl.setRenderTarget(null); } catch (e) { /* they will be prepared when they appear */ }
+  try { for (const p of [pMe, pHole, pTime, pGate, pMelt]) await gl.compileAsync(p.s, flat); await gl.compileAsync(cake, cam); if (mode !== 'wait' || strikeT >= 0) return; run(pBend, bendT); bent = true; gl.setRenderTarget(solidT); gl.render(cake, cam); for (const p of [pMe, pHole, pTime, pGate]) run(p, sideT); gl.setRenderTarget(null); } catch (e) { /* they will be prepared when they appear */ }
 }
 async function boot() {
-  try { [pu.tPhoto.value, pu.tPrint.value, pu.tDepth.value] = await Promise.all(['img/photo.webp', 'img/print.webp', 'img/depth.webp'].map(load)); } catch (e) { plain(); return; }
+  try { [pu.tPhoto.value, pu.tPrint.value, pu.tDepth.value, mu.tMe.value, mu.tAux.value, mu.tCake.value, cu.tAtlas.value] = await Promise.all(['photo', 'print', 'depth', 'me', 'me-aux', 'cake', 'years'].map(n => load(`img/${n}.webp`))); } catch (e) { plain(); return; }
   await Promise.all(['50px Icing', '20px Stamp', '600 20px Sofia'].map(f => document.fonts.load(f, 'days 30'))).catch(() => { });
-  size(); layout(); setRows(); ready = true; $('go').disabled = false;
-  if (query.has('step')) { window.film = { sharp, gl, frame, begin, goHome, blow, set: x => { t = x; }, get t() { return t; }, TM, get mode() { return mode; }, get party() { return party; } }; frame(.02); document.title = 'ready'; return; }
+  size(); layout(); setRows(); snd.fetchSong('song.mp3'); ready = true; $('go').disabled = false;
+  if (query.has('step')) { window.film = { sharp, bendT, gl, frame, begin, goHome, blow, set: x => { t = x; }, get t() { return t; }, TM, get mode() { return mode; }, get party() { return party; } }; frame(.02); document.title = 'ready'; return; }
   if (calm) { goHome(true); }
   else auto = setTimeout(() => strike(), 11000);        // starts by itself if nobody touches it
   tune.reset(); requestAnimationFrame(n => { last = n; loop(n); warm(); });
