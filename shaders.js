@@ -15,7 +15,7 @@ float vn3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
 export const FLAME = /* glsl */`
 vec3 flame(vec2 p,float seed,float t,float wind,float pw){
   float y=p.y/max(pw,.001);
-  if(pw<.01||y<-.06||y>1.1) return vec3(0.);
+  if(pw<.01||y<-.06||y>1.1||abs(p.x)>1.7) return vec3(0.);
   float n=vn(vec2(seed*17.+t*2.1,p.y*1.6-t*1.8))-.5;
   float yy=clamp(y,0.,1.);
   float x=p.x-n*.34*yy*yy-wind*yy*yy*1.3;
@@ -31,7 +31,7 @@ vec3 flame(vec2 p,float seed,float t,float wind,float pw){
 }
 // a thin ribbon of smoke; s is its age, 0 fresh to 1 gone
 float wisp(vec2 p,float seed,float t,float s){
-  if(s<=0.||s>=1.) return 0.;
+  if(s<=0.||s>=1.||p.y<0.||p.y>1.2||abs(p.x)>1.3) return 0.;
   float y=p.y;
   float wig=(vn(vec2(y*3.2-t*.9,seed*9.))-.5)*1.1*y+(vn(vec2(y*9.-t*1.7,seed*4.))-.5)*.28*y;
   float w=.018+.13*y;

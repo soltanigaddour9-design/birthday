@@ -57,13 +57,13 @@ function plain() {
 let W = 1, H = 1, aspect = 1, act = 'photo';
 const sharp = { photo: 1, y: 1, c: .85 };              // drawing size for each scene, tuned while it runs
 const target = (w, h, o = {}) => new T.WebGLRenderTarget(w, h, { type: FLOAT, minFilter: T.LinearFilter, magFilter: T.LinearFilter, depthBuffer: false, ...o });
-const main = target(4, 4, { depthBuffer: true, samples: 4 });
+const solidT = target(4, 4, { depthBuffer: true, samples: 2 }), flatT = target(4, 4); let main = flatT;   // the photo is flat and needs no edge smoothing
 const LV = 6, dn = Array.from({ length: LV }, () => target(4, 4)), upT = Array.from({ length: LV - 1 }, () => target(4, 4)), stA = target(4, 4), stB = target(4, 4);
 function size() {
   const w = innerWidth, h = innerHeight; aspect = w / h;
   const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1.9e6 / (w * h))) * sharp[act];
   gl.setPixelRatio(1); W = Math.max(2, Math.round(w * r)); H = Math.max(2, Math.round(h * r));
-  gl.setSize(W, H, false); main.setSize(W, H);
+  gl.setSize(W, H, false); main = act === 'photo' ? flatT : solidT; main.setSize(W, H);
   let a = W, b = H; for (let i = 0; i < LV; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); dn[i].setSize(a, b); if (i < LV - 1) upT[i].setSize(a, b); if (i === 2) { stA.setSize(a, b); stB.setSize(a, b); } }
   document.documentElement.style.setProperty('--barh', aspect > 1 ? '10vh' : '8vh');
   if (homeView) layout();
@@ -654,8 +654,8 @@ const tune = {
   add(ms) {
     if (this.skip-- > 0 || ms > 120) return; this.a.push(ms); if (this.a.length < 36) return;
     const m = this.a.sort((x, y) => x - y)[22], q = sharp[act]; this.a.length = 0;
-    if (m > 27 && q > .42) { sharp[act] = Math.max(.42, q * (m > 45 ? .72 : .86)); if (this.up === act) this.tops++; this.up = null; }
-    else if (m < 18.5 && q < 1 && this.tops < 2) { sharp[act] = Math.min(1, q * 1.12); this.up = act; }
+    if (m > 37 && q > .5) { sharp[act] = Math.max(.5, q * (m > 60 ? .74 : .87)); if (this.up === act) this.tops++; this.up = null; }
+    else if (m < 21 && q < 1 && this.tops < 2) { sharp[act] = Math.min(1, q * 1.15); this.up = act; }
     else return; size(); this.reset();
   },
 };
@@ -664,7 +664,7 @@ function loop(n) {
   frame(dt); tune.add(ms);
 }
 async function warm() {                       // prepare the later scenes while the match is still burning
-  try { await gl.compileAsync(years.s, cam); await gl.compileAsync(cake, cam); if (mode !== 'wait' || strikeT >= 0) return; gl.setRenderTarget(main); gl.render(years.s, cam); gl.render(cake, cam); gl.setRenderTarget(null); } catch (e) { /* they will be prepared when they appear */ }
+  try { await gl.compileAsync(years.s, cam); await gl.compileAsync(cake, cam); if (mode !== 'wait' || strikeT >= 0) return; gl.setRenderTarget(solidT); gl.render(years.s, cam); gl.render(cake, cam); gl.setRenderTarget(null); } catch (e) { /* they will be prepared when they appear */ }
 }
 async function boot() {
   try { [pu.tPhoto.value, pu.tPrint.value, pu.tDepth.value] = await Promise.all(['img/photo.webp', 'img/print.webp', 'img/depth.webp'].map(load)); } catch (e) { plain(); return; }
